@@ -1,0 +1,11 @@
+# Raw per-job run directories (not in git; repro/results holds what run.py collect extracts)
+runs/
+*.qasm
+*.log
+*.log.gz
+# root .gitignore ignores *.json; we commit small JSON reference/config files
+!*.json
+runs_*/
+# this machine's build record (env/record_build.sh); the paper's is env/build_info_paper.txt
+env/build_info.txt
+env/build_info.diff

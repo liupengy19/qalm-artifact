@@ -1,0 +1,32 @@
+337,343c337,339
+<     def __init__(self, bqskit, bqskit_auto_workers, verbose, *args, **kwargs):
+<         self.compiler = None
+<         if bqskit:
+<             if bqskit_auto_workers:
+<                 self.compiler = Compiler()
+<             else:
+<                 self.compiler = Compiler(num_workers=64)
+---
+>     def __init__(self, compiler, verbose, *args, **kwargs):
+>         # repro: the compiler is created once per server (upstream GUOQ 8c4c3a5)
+>         self.compiler = compiler
+400c396,400
+<     partial_handler = partial(MyHandler, bqskit, bqskit_auto_workers, verbose)
+---
+>     # repro: one worker; bqskit_auto_workers would spawn one per visible CPU (256 here).
+>     # RESYNTH_WORKERS (unset in the main campaign, i.e. 1) is set only by the supplementary
+>     # multi-core GUOQ runs (harness/launch_multicore.py).
+>     compiler = Compiler(num_workers=int(os.environ.get("RESYNTH_WORKERS", "1"))) if bqskit else None
+>     partial_handler = partial(MyHandler, compiler, verbose)
+425a426,427
+>     if os.environ.get("RESYNTH_WORKERS"):  # record it in resynth_log.txt (main campaign: unchanged log)
+>         print(f"BQSKit workers: {int(os.environ['RESYNTH_WORKERS'])}", flush=True)
+434c436
+<             continue
+---
+>             time.sleep(0.2)  # repro: was a busy-wait
+436,437c438
+<         while True:
+<             continue
+---
+>         p.join()  # repro: was `while True: continue`
