@@ -1,0 +1,10 @@
+{
+  "inputs": 248,
+  "runs": 248,
+  "opening_pct": 49.659711109186176,
+  "search_pct": 52.97175416249252,
+  "final_pct": 53.54986007890099,
+  "final_cx_pct": 19.163203891731705,
+  "in_loop_roqc_calls": 0,
+  "improved_after_budget": 0
+}
