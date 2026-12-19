@@ -1,0 +1,2 @@
+# The vendored Rust sources use CRLF line endings.
+*.rs whitespace=cr-at-eol

@@ -19,7 +19,8 @@
 
 namespace quartz {
 
-#define eps 1e-6
+// Absolute tolerance in the stored parameter (Rz uses the half-angle).
+#define eps 1e-12
 
 bool param_equal(const ParamType &a, const ParamType &b);
 bool equal_to_2k_pi(const ParamType &d);
@@ -197,8 +198,8 @@ class Graph {
    * acts on, the order of the gates on each wire, and constant parameter
    * values. It does not depend on op guids, and constant angles are keyed
    * the way they come back from a ROQC round trip (reduced into [0, 2*pi),
-   * multiples of pi/4 exactly, other angles to 6 decimals), so a circuit and
-   * its unchanged ROQC output hash to the same value.
+   * multiples of pi/4 on the exact grid and other angles in 1e-12-rad bins).
+   * Binning is for search deduplication only.
    */
   [[nodiscard]] std::size_t hash_exact() const;
   [[nodiscard]] bool equal(const Graph &other) const;
@@ -387,7 +388,7 @@ class Graph {
   void rotation_merging(GateType target_rotation);
   [[nodiscard]] std::string to_qasm(bool print_result = false,
                                     bool print_guid = false,
-                                    int param_precision = 6) const;
+                                    int param_precision = 17) const;
   void to_qasm(const std::string &save_filename, bool print_result,
                bool print_guid) const;
   template <class _CharT, class _Traits>

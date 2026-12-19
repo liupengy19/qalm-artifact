@@ -90,7 +90,8 @@ pub fn merge_rotations(c: &mut CircuitSeq, push_back: bool) {
             // RZ gates contribute to the rotation on the current state of the wire
             Gate::RZ{param1: k, q1: q} => {
                 // println!("RZ at state {:?} at index {}", state_dict[&q].clone(), gate_index);
-                rotation_merge_dict.get_mut(&state_dict[q]).unwrap().1 += k;
+                let item = rotation_merge_dict.get_mut(&state_dict[q]).unwrap();
+                item.1 = circuit::types::add_rz_angles(item.1, k);
                 c.gates[gate_index] = Gate::B;
             }
 

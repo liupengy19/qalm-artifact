@@ -39,7 +39,7 @@ static std::uint64_t hash_mix(std::uint64_t x) {
 // Key of a rotation angle as it reaches ROQC and comes back, used by
 // Graph::hash_exact(). Graph::to_qasm prints multiples of pi/4 exactly (looked
 // up after subtracting a multiple of 4*pi beyond +-2*pi) and other angles with
-// 6 decimals; ROQC then reduces the printed angle into [0, 2*pi).
+// 17 decimal places. Do not collapse distinct angles into 1e-6-rad buckets.
 static std::uint64_t angle_hash(double theta) {
   double lookup = theta;
   if (std::abs(lookup) > 2 * (double)PI + eps) {
@@ -49,15 +49,14 @@ static std::uint64_t angle_hash(double theta) {
   if (std::abs(lookup - (double)k * ((double)PI / 4)) < eps) {
     return hash_mix(((std::uint64_t)((k % 8 + 8) % 8) << 1) | 1);
   }
-  double printed = (double)std::llround(theta * 1e6) / 1e6;
-  double r = std::fmod(printed, 2 * (double)PI);
+  double r = std::fmod(theta, 2 * (double)PI);
   if (r < 0) {
     r += 2 * (double)PI;
   }
-  if (2 * (double)PI - r < 1e-9) {
+  if (2 * (double)PI - r < eps) {
     r = 0;
   }
-  return hash_mix((std::uint64_t)std::llround(r * 1e6) << 1);
+  return hash_mix((std::uint64_t)std::llround(r * 1e12) << 1);
 }
 
 // TODO: GUID_PRESERVED depends on the global guid in Context class, need to

@@ -10,3 +10,8 @@ add_executable(test_greedy_k_ablation test_greedy_k_ablation.cpp)
 add_executable(test_qalm test_qalm.cpp)
 # Quartz baseline (greedy pass, then Quartz's backtracking search)
 add_executable(test_original test_original.cpp)
+
+if(BUILD_TESTING)
+    add_executable(test_rotation_precision test_rotation_precision.cpp)
+    add_test(NAME rotation_precision COMMAND test_rotation_precision)
+endif()

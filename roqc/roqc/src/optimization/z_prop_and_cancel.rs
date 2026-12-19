@@ -136,7 +136,7 @@ fn propagate(c: &mut CircuitSeq, g_index: usize, g_q: usize) -> PropagationResul
                     }
                     c.gates[seen_idxs[0]] = Gate::RZ {
                         q1: g_q,
-                        param1: k1 + k2,
+                        param1: circuit::types::add_rz_angles(k1, k2),
                     };
                     c.gates[seen_idxs[1]] = Gate::B;
                     return PropagationResult {

@@ -182,6 +182,7 @@ else()
     endmacro()
 endif()
 
+include(CTest)
 add_subdirectory(src/test)
 
 
