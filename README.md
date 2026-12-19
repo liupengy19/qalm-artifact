@@ -10,12 +10,21 @@ Every table, figure and number in the paper's evaluation is computed from `repro
 by the scripts in `repro/analysis/`; the experiments themselves are run by the harness in
 `repro/harness/`.
 
+## Precision fix and endpoint ablation
+
+This branch improves rotation precision in Quartz and ROQC. It also adds
+[the endpoint-only ablation](repro/endpoints.md), which applies ROQC once
+before a fixed-depth search and once to its best result. The existing QALM
+drivers still apply ROQC during search. The archived paper results in
+`repro/results/` are unchanged and were produced with the original build.
+
 ## Contents
 
 | Path | What |
 |---|---|
 | `src/quartz/` | Quartz library; the QALM search is `Graph::optimize_qalm` and the greedy passes are `Graph::greedy_optimize_with_roqc` / `greedy_optimize_with_local_search` in `src/quartz/tasograph/tasograph.cpp` |
 | `src/test/test_greedy_k_ablation.cpp` | QALM driver used for every QALM result in the paper |
+| `src/test/test_endpoints.cpp` | [ROQC at the two endpoints of search](repro/endpoints.md), driven by `repro/harness/endpoints.py` |
 | `src/test/test_original.cpp` | Quartz baseline driver (greedy pass, then Quartz's backtracking search) |
 | `src/test/test_qalm.cpp` | QALM configuration (b) (supplementary, not in the paper) |
 | `src/test/gen_ecc_set.cpp` | regenerates the ECC set `eccset/Nam_5_3_complete_ECC_set.json` (shipped) |

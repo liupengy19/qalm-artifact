@@ -9,6 +9,7 @@
 
 #include <chrono>
 #include <fstream>
+#include <functional>
 #include <iostream>
 #include <map>
 #include <queue>
@@ -176,6 +177,31 @@ struct EdgeCompare {
 
 class GraphXfer;
 class OpX;
+class Graph;
+
+struct QalmSearchStats {
+  size_t rounds = 0;
+  size_t trials = 0;
+  size_t branches = 0;
+  size_t roqc_calls = 0;
+  size_t pushes = 0;
+  size_t reseeds = 0;
+  bool hit_timeout = false;
+};
+
+struct QalmSearchOptions {
+  // The paper's QALM runs ROQC at the end of each branch. The endpoint
+  // ablation uses the same queue and sampling rules with this step disabled.
+  bool roqc_after_branch = true;
+  size_t max_rounds = 0;  // Optional deterministic stop for regression tests.
+  QalmSearchStats *stats = nullptr;
+  std::function<void(const std::shared_ptr<Graph> &)> on_improvement;
+
+  // Large runs may store a lossless snapshot of a queued graph. Only the
+  // graph selected for expansion is restored. Live graphs are the default.
+  using Restore = std::function<std::shared_ptr<Graph>()>;
+  std::function<Restore(const Graph &)> pack;
+};
 
 class Graph {
  public:
@@ -374,7 +400,8 @@ class Graph {
       // true: return when the queue becomes empty (a pass of the advancing-k
       // search ends there). false: re-seed the queue with the best circuit
       // and keep going until the timeout.
-      const bool end_pass_on_empty_queue = false);
+      const bool end_pass_on_empty_queue = false,
+      const QalmSearchOptions &options = {});
 
   /**
    * Run ROQC on this circuit.

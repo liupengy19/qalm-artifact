@@ -3390,7 +3390,12 @@ std::shared_ptr<Graph> Graph::optimize_qalm(
     size_t exploration_steps, const float repeat_tolerance,
     const bool exploration_increase, const bool only_do_local_transformations,
     const bool two_way_rotation_merging, const bool enqueue_intermediate,
-    const unsigned seed, const bool end_pass_on_empty_queue) {
+    const unsigned seed, const bool end_pass_on_empty_queue,
+    const QalmSearchOptions &options) {
+  if (options.pack && !store_all_steps_file_prefix.empty()) {
+    throw std::invalid_argument(
+        "Compressed candidates cannot retain step history");
+  }
   auto rand_engine = std::default_random_engine{};
   // A different stream for every k: consecutive passes start from the same
   // best circuit and would otherwise replay each other.
@@ -3424,21 +3429,44 @@ std::shared_ptr<Graph> Graph::optimize_qalm(
       time_start == std::chrono::time_point<std::chrono::steady_clock>::min()
           ? std::chrono::steady_clock::now()
           : time_start;
-  std::priority_queue<std::shared_ptr<Graph>,
-                      std::vector<std::shared_ptr<Graph>>, GraphCompare>
-      candidates((GraphCompare(cost_function)));
+  // Keep the original cost comparison and tie order. A packed entry stores
+  // its score so that comparing two entries never decompresses a graph.
+  struct Candidate {
+    std::shared_ptr<Graph> live;
+    QalmSearchOptions::Restore restore;
+    float stored_cost;
+    float cost(const std::function<float(Graph *)> &score) const {
+      return live ? score(live.get()) : stored_cost;
+    }
+  };
+  struct Compare {
+    const std::function<float(Graph *)> *score;
+    bool operator()(const Candidate &lhs, const Candidate &rhs) const {
+      return lhs.cost(*score) > rhs.cost(*score);
+    }
+  };
+  using Queue = std::priority_queue<Candidate, std::vector<Candidate>, Compare>;
+  Queue candidates(Compare{&cost_function});
+  auto enqueue = [&](const std::shared_ptr<Graph> &graph) {
+    if (options.pack) {
+      candidates.push(
+          {nullptr, options.pack(*graph), cost_function(graph.get())});
+    } else {
+      candidates.push({graph, {}, 0});
+    }
+  };
   // Visited set of hash_exact() values. Every circuit pushed to |candidates|
   // is in it.
   std::set<size_t> hashmap;
   std::shared_ptr<Graph> best_graph(new Graph(*this));
   auto best_cost = cost_function(this);
 
-  // best_graph = best_graph->from_qasm_str(best_graph->context, run_roqc(best_graph->to_qasm().c_str()));
-
-  candidates.push(best_graph);
+  enqueue(best_graph);
   hashmap.insert(hash_exact());
 
-  int invoke_cnt = 0;
+  size_t invoke_cnt = 0;
+  size_t num_branches = 0;
+  size_t num_roqc_calls = 0;
 
   FILE *fout = nullptr;
   if (print_message) {
@@ -3477,20 +3505,18 @@ std::shared_ptr<Graph> Graph::optimize_qalm(
               circuit_name.c_str(), (int)candidates.size());
     }
     auto shrink_start = std::chrono::steady_clock::now();
-    std::priority_queue<std::shared_ptr<Graph>,
-                        std::vector<std::shared_ptr<Graph>>, GraphCompare>
-        new_candidates((GraphCompare(cost_function)));
+    Queue new_candidates(Compare{&cost_function});
     std::map<float, int> cost_count;
     while (!candidates.empty()) {
       auto candidate = candidates.top();
       // Count maps cost to number of candidates with that cost
-      cost_count[cost_function(candidate.get())]++;
+      cost_count[candidate.cost(cost_function)]++;
       if (new_candidates.size() < kShrinkToNumCandidates) {
         new_candidates.push(candidate);
       } else {
         if (!store_all_steps_file_prefix.empty()) {
           // no need to record history of removed graphs
-          previous_graph.erase(candidate.get());
+          previous_graph.erase(candidate.live.get());
         }
       }
       candidates.pop();
@@ -3536,12 +3562,20 @@ std::shared_ptr<Graph> Graph::optimize_qalm(
     fflush(fout);
   };
 
+  auto record_best = [&](const std::shared_ptr<Graph> &graph, float cost) {
+    best_cost = cost;
+    best_graph = graph;
+    if (options.on_improvement) {
+      options.on_improvement(best_graph);
+    }
+    print_progress();
+  };
+
   // ######## Start of the main optimization loop ##########
 
   bool hit_timeout = false;
   size_t rounds_since_reduction = 0;
-  // A round is one iteration of the main loop: pop the pool, branch from it,
-  // run ROQC on the branches, and enqueue the results.
+  // Pop the pool, branch from it, optionally run ROQC, and enqueue the results.
   size_t num_rounds = 0;
   size_t num_pushes = 0;
   size_t num_dup_rejected = 0;
@@ -3557,6 +3591,9 @@ std::shared_ptr<Graph> Graph::optimize_qalm(
       hit_timeout = true;
       break;
     }
+    if (options.max_rounds && num_rounds >= options.max_rounds) {
+      break;
+    }
     bool reseeded = false;
     if (candidates.empty()) {
       if (end_pass_on_empty_queue) {
@@ -3569,7 +3606,7 @@ std::shared_ptr<Graph> Graph::optimize_qalm(
         break;
       }
       // Re-seed the queue with the best circuit found so far.
-      candidates.push(best_graph);
+      enqueue(best_graph);
       hashmap.insert(best_graph->hash_exact());
       num_reseeds++;
       reseeded = true;
@@ -3586,27 +3623,29 @@ std::shared_ptr<Graph> Graph::optimize_qalm(
       rounds_since_reduction = 0;
     }
 
-    // We want to pull the first 10 graphs out of priority queue to explore
-
-    // Top candidates to explore
-    std::cout << "Starting initial pool creation" << std::endl;
+    if (print_message) {
+      std::cout << "Starting initial pool creation" << std::endl;
+    }
 
     std::vector<std::shared_ptr<Graph>> top_candidates;
 
     for (int candidate_number = 0; candidate_number < initial_pool_size;
          candidate_number++) {
-      top_candidates.push_back(candidates.top());
+      const auto &entry = candidates.top();
+      top_candidates.push_back(entry.live ? entry.live : entry.restore());
       candidates.pop();
       if (candidates.empty()) {
         break;
       }
     }
 
-    std::cout << "Made starting pool, cost =";
-    for (const auto &candidate : top_candidates) {
-      std::cout << " " << cost_function(candidate.get());
+    if (print_message) {
+      std::cout << "Made starting pool, cost =";
+      for (const auto &candidate : top_candidates) {
+        std::cout << " " << cost_function(candidate.get());
+      }
+      std::cout << std::endl;
     }
-    std::cout << std::endl;
 
     for (const auto &candidate : top_candidates) {
       const auto &graph = candidate;
@@ -3679,7 +3718,7 @@ std::shared_ptr<Graph> Graph::optimize_qalm(
         found_circuits.push_back(new_graph);
         pool_hashes.push_back(new_hash);
         if (enqueue_intermediate) {
-          candidates.push(new_graph);
+          enqueue(new_graph);
           num_pushes++;
         }
 
@@ -3689,10 +3728,8 @@ std::shared_ptr<Graph> Graph::optimize_qalm(
         }
 
         if (new_cost < best_cost) {
-          best_cost = new_cost;
-          best_graph = new_graph;
           rounds_since_reduction = 0;
-          print_progress();
+          record_best(new_graph, new_cost);
         } else {
           rounds_since_reduction++;
         }
@@ -3799,7 +3836,7 @@ std::shared_ptr<Graph> Graph::optimize_qalm(
 
             found_circuits[circuit_index] = new_graph;
             if (enqueue_intermediate) {
-              candidates.push(new_graph);
+              enqueue(new_graph);
               hashmap.insert(new_hash);
               num_pushes++;
             }
@@ -3811,9 +3848,7 @@ std::shared_ptr<Graph> Graph::optimize_qalm(
             }
 
             if (new_cost < best_cost) {
-              best_cost = new_cost;
-              best_graph = new_graph;
-              print_progress();
+              record_best(new_graph, new_cost);
             }
           }
           if (hit_timeout) {
@@ -3838,7 +3873,7 @@ std::shared_ptr<Graph> Graph::optimize_qalm(
         break;
       }
 
-      // Run roqc on all current circuits
+      // Score and enqueue branch endpoints even when ROQC is disabled.
 
       if (time_benchmark) {
         start_bench = std::clock();
@@ -3847,19 +3882,23 @@ std::shared_ptr<Graph> Graph::optimize_qalm(
       for (int circuit_index = 0; circuit_index < found_circuits.size();
            circuit_index++) {
         if (elapsed_seconds() > timeout) {
-          std::cout << "Timeout in ROQC. Program terminated. Best cost is "
-                    << best_cost << std::endl;
+          std::cout << "Timeout in "
+                    << (options.roqc_after_branch ? "ROQC" : "branch scoring")
+                    << ". Program terminated. Best cost is " << best_cost
+                    << std::endl;
           hit_timeout = true;
           break;
         }
-        // std::cout << "Running ROQC on circuit " << circuit_index <<
-        // std::endl;
+        ++num_branches;
         auto curr_graph = found_circuits[circuit_index];
-        float pre_roqc_cost{cost_function(curr_graph.get())};
-        // Keep the circuit unchanged if ROQC fails or returns a costlier
-        // circuit.
-        auto roqc_graph = curr_graph->roqc_checked(two_way_rotation_merging);
+        // Bypass only the call. The visited set and queue logic are shared.
+        std::shared_ptr<Graph> roqc_graph;
+        if (options.roqc_after_branch) {
+          ++num_roqc_calls;
+          roqc_graph = curr_graph->roqc_checked(two_way_rotation_merging);
+        }
         if (roqc_graph) {
+          float pre_roqc_cost{cost_function(curr_graph.get())};
           float roqc_cost{cost_function(roqc_graph.get())};
           if (roqc_cost <= pre_roqc_cost) {
             roqc_graph->roqc_gates_reduction = pre_roqc_cost - roqc_cost;
@@ -3890,12 +3929,10 @@ std::shared_ptr<Graph> Graph::optimize_qalm(
         // std::cout << "adding new candidate" << std::endl;
 
         hashmap.insert(new_hash);
-        candidates.push(curr_graph);
+        enqueue(curr_graph);
         num_pushes++;
         if (new_cost < best_cost) {
-          best_cost = new_cost;
-          best_graph = curr_graph;
-          print_progress();
+          record_best(curr_graph, new_cost);
         }
 
         if (candidates.size() > kMaxNumCandidates) {
@@ -3927,6 +3964,10 @@ std::shared_ptr<Graph> Graph::optimize_qalm(
     }
   }
 
+  if (options.stats) {
+    *options.stats = {num_rounds, invoke_cnt, num_branches, num_roqc_calls,
+                      num_pushes, num_reseeds, hit_timeout};
+  }
   if (hit_timeout) {
     print_progress();
   }
@@ -3985,7 +4026,7 @@ std::shared_ptr<Graph> Graph::optimize_qalm(
     fout_step.close();
   }
 
-  if (time_benchmark) {
+  if (time_benchmark && options.roqc_after_branch) {
     float total_time = roqc_time + explore_time + pool_gen_time + shrink_time;
     std::cout << "ROQC time: " << (float)roqc_time / total_time << std::endl;
     std::cout << "Explore time: " << (float)explore_time / total_time

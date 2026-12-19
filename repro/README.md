@@ -3,6 +3,8 @@
 The harness that ran every experiment of the paper, the collected results, and the scripts
 that turn them into the paper's tables, figures and numbers.
 
+The [endpoint-only ablation](endpoints.md) has a standalone runner and writes to a separate output directory.
+
 ## Layout
 
 | Path | What |

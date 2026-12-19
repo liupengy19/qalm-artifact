@@ -15,3 +15,26 @@ if(BUILD_TESTING)
     add_executable(test_rotation_precision test_rotation_precision.cpp)
     add_test(NAME rotation_precision COMMAND test_rotation_precision)
 endif()
+
+# ROQC once before and once after the fixed-depth search.
+add_executable(test_endpoints test_endpoints.cpp)
+# Only this driver packs large S248 candidates. Keep the library and all
+# other experiments usable without LZ4.
+find_library(ENDPOINT_LZ4 NAMES lz4 liblz4.so.1)
+if(ENDPOINT_LZ4)
+    target_compile_definitions(test_endpoints PRIVATE QALM_ENDPOINT_LZ4)
+    target_link_libraries(test_endpoints ${ENDPOINT_LZ4})
+else()
+    message(STATUS "liblz4 not found. Large S248 endpoint runs are unavailable.")
+endif()
+
+if(BUILD_TESTING AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    set(endpoint_test_args "")
+    if(ENDPOINT_LZ4)
+        list(APPEND endpoint_test_args --packed)
+    endif()
+    add_test(NAME endpoints
+        COMMAND ${Python_EXECUTABLE}
+                ${PROJECT_SOURCE_DIR}/repro/harness/check_endpoints.py
+                $<TARGET_FILE:test_endpoints> ${endpoint_test_args})
+endif()
